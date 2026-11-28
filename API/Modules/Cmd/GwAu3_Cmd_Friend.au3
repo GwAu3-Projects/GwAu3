@@ -113,7 +113,7 @@ Func Friend_RemoveFriend($a_s_NameOrAlias)
         If $l_p_TempPtr = 0 Then ContinueLoop
 
         ; Check character name
-        Local $l_s_TempName = Memory_Read($l_p_TempPtr + 0x2C, 'wchar[20]')
+        Local $l_s_TempName = Memory_Read($l_p_TempPtr + 0x40, 'wchar[20]')
         Local $l_s_TempAlias = Memory_Read($l_p_TempPtr + 0x18, 'wchar[20]')
 
         If $l_s_TempName = $a_s_NameOrAlias Or $l_s_TempAlias = $a_s_NameOrAlias Then
@@ -185,7 +185,7 @@ Func Friend_RemoveIgnore($a_s_CharacterName)
         If $l_p_TempPtr = 0 Then ContinueLoop
 
         ; Check by character name
-        Local $l_s_TempName = Memory_Read($l_p_TempPtr + 0x2C, 'wchar[20]')
+        Local $l_s_TempName = Memory_Read($l_p_TempPtr + 0x40, 'wchar[20]')
         If $l_s_TempName = $a_s_CharacterName Then
             $l_p_FriendPtr = $l_p_TempPtr
             $l_i_Type = Memory_Read($l_p_TempPtr + 0x00, "dword")
