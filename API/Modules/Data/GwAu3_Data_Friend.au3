@@ -34,44 +34,43 @@ Func Friend_GetFriendInfo($a_v_FriendIdentifier = "", $a_s_Info = "")
     Local $l_p_FriendPtr = 0
     Local $l_i_FriendNumber = 0
 
-    Local $l_i_TotalFriends = Memory_Read($g_p_FriendList + 0x24, "dword") + _  ; Friends
-                              Memory_Read($g_p_FriendList + 0x28, "dword") + _  ; Ignores
-                              Memory_Read($g_p_FriendList + 0x2C, "dword") + _  ; Partners
-                              Memory_Read($g_p_FriendList + 0x30, "dword")      ; Traders
+    ; Get array info (slots start at 0, a removed friend leaves a null slot)
+    Local $l_p_ArrayDataPtr = Memory_Read($g_p_FriendList + 0x00, "ptr")
+    Local $l_i_ArraySize = Memory_Read($g_p_FriendList + 0x08, "dword")
+    If $l_p_ArrayDataPtr = 0 Then Return 0
 
     ; By friend number or Friend Name
     If IsNumber($a_v_FriendIdentifier) Then
         $l_i_FriendNumber = $a_v_FriendIdentifier
-        If $l_i_FriendNumber < 1 Or $l_i_FriendNumber > $l_i_TotalFriends Then Return 0
+        If $l_i_FriendNumber < 0 Or $l_i_FriendNumber >= $l_i_ArraySize Then Return 0
 
-        Local $l_ai_Offset[3] = [0, 0x4 * $l_i_FriendNumber, 0]
-        Local $l_av_Result = Memory_ReadPtr($g_p_FriendList, $l_ai_Offset, "ptr")
-        $l_p_FriendPtr = $l_av_Result[0]
+        $l_p_FriendPtr = Memory_Read($l_p_ArrayDataPtr + (0x4 * $l_i_FriendNumber), "ptr")
     Else
         ; Find by name
-        For $l_i_Idx = 1 To $l_i_TotalFriends
-            Local $l_ai_Offset[3] = [0, 0x4 * $l_i_Idx, 0x40]
-            Local $l_av_NameResult = Memory_ReadPtr($g_p_FriendList, $l_ai_Offset, 'WCHAR[20]')
-            If $l_av_NameResult[1] = $a_v_FriendIdentifier Then
+        For $l_i_Idx = 0 To $l_i_ArraySize - 1
+            Local $l_p_TempPtr = Memory_Read($l_p_ArrayDataPtr + (0x4 * $l_i_Idx), "ptr")
+            If $l_p_TempPtr = 0 Then ContinueLoop
+            If Memory_Read($l_p_TempPtr + 0x40, 'wchar[20]') = $a_v_FriendIdentifier Then
                 $l_i_FriendNumber = $l_i_Idx
-                $l_p_FriendPtr = $l_av_NameResult[0] - 0x40
+                $l_p_FriendPtr = $l_p_TempPtr
                 ExitLoop
             EndIf
         Next
 
         ; Find by alias
         If $l_p_FriendPtr = 0 Then
-            For $l_i_Idx = 1 To $l_i_TotalFriends
-                Local $l_ai_Offset[3] = [0, 0x4 * $l_i_Idx, 0x18]
-                Local $l_av_NameResult = Memory_ReadPtr($g_p_FriendList, $l_ai_Offset, 'WCHAR[20]')
-                If $l_av_NameResult[1] = $a_v_FriendIdentifier Then
+            For $l_i_Idx = 0 To $l_i_ArraySize - 1
+                Local $l_p_TempPtr = Memory_Read($l_p_ArrayDataPtr + (0x4 * $l_i_Idx), "ptr")
+                If $l_p_TempPtr = 0 Then ContinueLoop
+                If Memory_Read($l_p_TempPtr + 0x18, 'wchar[20]') = $a_v_FriendIdentifier Then
                     $l_i_FriendNumber = $l_i_Idx
-                    $l_p_FriendPtr = $l_av_NameResult[0] - 0x18
+                    $l_p_FriendPtr = $l_p_TempPtr
                     ExitLoop
                 EndIf
             Next
         EndIf
     EndIf
+    If $l_p_FriendPtr = 0 Then Return 0
 
     Switch $a_s_Info
         Case "Type", "FriendType"
