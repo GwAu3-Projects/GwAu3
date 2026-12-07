@@ -139,7 +139,6 @@ Func CacheSkillBar()
 	$Summon_Spirits = $SkillbarSlot[$Summon_Spirits_Luxon] + $SkillbarSlot[$Summon_Spirits_Kurzick]
 	Out("Mapping your skill bar - completed")
 	OutSkillBarSummary()
-	Debug_ShowHardRuptColumn()
 
 	; Arm SkillLog once at cache time. Fight / bots only toggle live.
 	If $RuptEventSystem Or $ProtEventSystem Then
@@ -152,32 +151,6 @@ Func CacheSkillBar()
 
 	Return True
 EndFunc   ;==>CacheSkillBar
-
-
-Func Debug_ShowHardRuptColumn()
-	If Not IsArray($SkillBarCache) Or UBound($SkillBarCache, 0) < 2 Then
-		Out("[HardRuptDebug] $SkillBarCache is not initialized")
-		Return
-	EndIf
-
-	Local $iMaxSlot = UBound($SkillBarCache, 1) - 1
-	If $iMaxSlot > 8 Then $iMaxSlot = 8
-
-	Out("[HardRuptDebug] Showing $hardrupt (col " & $hardrupt & ") vs $rupt (col " & $rupt & "):")
-	For $i = 1 To $iMaxSlot
-		Local $iSkillID = Number($SkillBarCache[$i][$all])
-		Local $vRupt = $SkillBarCache[$i][$rupt]
-		Local $vHardRupt = $SkillBarCache[$i][$hardrupt]
-		Local $sName = Skill_NameFromID($iSkillID)
-		Out(StringFormat("[Slot %d] SkillID=%d (%s) | $rupt=%s | $hardrupt=%s (IsRuptSkill(True)=%s)", _
-			$i, _
-			$iSkillID, _
-			$sName, _
-			String($vRupt), _
-			String($vHardRupt), _
-			String(IsRuptSkill($iSkillID, True))))
-	Next
-EndFunc   ;==>Debug_ShowHardRuptColumn
 
 
 ; Cast detect is SkillLog (OnSpell / OnMelee / RuptEX). Do not add EnemySkillWatch or Listen back.
@@ -323,8 +296,16 @@ Func GetRemainingAftercastMs()
 	Return $MyActivation - $lElapsed
 EndFunc   ;==>GetRemainingAftercastMs
 
-Func GetAdjustedActivation($aSkillID, $aCasterID = -2, $aTargetID = -1)
-	Local $lActivation = $GC_AMX2_SKILL_DATA[$aSkillID][$GC_F_SKILL_ACTIVATION_TIME] * 1000
+Func GetAdjustedActivation($aSkillID, $aCasterID = -2, $aTargetID = -1, $aBaseSeconds = -1)
+	; $aBaseSeconds is the SkillLog activation (skill record, seconds). Attribute and weapon
+	; adjustments below are what turn that base into the true interrupt window.
+	Local $lActivation
+	If Number($aBaseSeconds) > 0 Then
+		$lActivation = Number($aBaseSeconds) * 1000
+	Else
+		$lActivation = $GC_AMX2_SKILL_DATA[$aSkillID][$GC_F_SKILL_ACTIVATION_TIME] * 1000
+	EndIf
+
 	Local $lSkillType = Skill_GetSkillInfo($aSkillID, "SkillType")
 	Local $lWeaponType = Agent_GetAgentInfo($aCasterID, "WeaponType")
 
@@ -335,17 +316,20 @@ Func GetAdjustedActivation($aSkillID, $aCasterID = -2, $aTargetID = -1)
 		Case $Signet
 			If Agent_GetAgentInfo($aCasterID, "Primary") = $Mesmer Then Return $lActivation * (1 - 0.03 * GetAttributeByID($Fast_Casting, True))
 		Case $Attack
+			; Most melee attacks store Activation 0 in the skill table. The interrupt window
+			; is the live weapon wind-up on the agent (AttackSpeedModifier), same as spells
+			; reading their activation from the skill record when SkillLog fires.
 			Local $iDist = Agent_GetDistance($aCasterID, $aTargetID)
 			Local $lAttackSpeedModifier = Agent_GetAgentInfo($aCasterID, "AttackSpeedModifier")
-			If $lAttackSpeedModifier <= 0 Then $lAttackSpeedModifier = 1.0
+			If $lAttackSpeedModifier <= 0 Or $lAttackSpeedModifier > 2 Then $lAttackSpeedModifier = 1.0
 			Switch $lWeaponType
 				Case $Bow
-					If $lActivation > 0 Then Return 750 * $lAttackSpeedModifier + $iDist * 0.42
+					Return 750 * $lAttackSpeedModifier + $iDist * 0.42
 				Case $Spear
-					If $lActivation > 0 Then Return 500 * $lAttackSpeedModifier + $iDist * 0.6
+					Return 500 * $lAttackSpeedModifier + $iDist * 0.6
 				Case Else
-					If $lActivation > 0 Then Return 500 * $lAttackSpeedModifier
-		EndSwitch
+					Return 500 * $lAttackSpeedModifier
+			EndSwitch
 	EndSwitch
 	Return $lActivation
 
@@ -355,7 +339,6 @@ EndFunc   ;==>GetAdjustedActivation
 ; Cast detect = SkillLog.
 ; $aCastStart = TimerInit() from when we first saw this cast (for remaining-time math).
 Func OnSpell($aCasterID, $aTargetID, $aSkillID, $aActivation, $aCastStart = 0, $aAggroRange = 1320)
-	#forceref $aActivation
 	$RuptTimer = TimerInit()
 	If $aCastStart = 0 Then $aCastStart = $RuptTimer
 	If Map_GetInstanceInfo("Type") <> $GC_I_MAP_TYPE_EXPLORABLE Or Agent_GetAgentInfo(-2, "IsDead") Or Agent_GetAgentInfo(-2, "IsKnocked") Then Return 0
@@ -372,7 +355,7 @@ Func OnSpell($aCasterID, $aTargetID, $aSkillID, $aActivation, $aCastStart = 0, $
 	; Cancel our cast if a hard rupt is coming at us (before busy gate).
 	If IsHardRuptSkill($aSkillID) And Number($aTargetID) = Number($lMyID) Then
 		Out($aCasterID & " is interrupting my " & Skill_NameFromID(OurSkillID()))
-		Local $lEnemyActivation = GetAdjustedActivation($aSkillID, $aCasterID, $aTargetID)
+		Local $lEnemyActivation = GetAdjustedActivation($aSkillID, $aCasterID, $aTargetID, $aActivation)
 		If $lEnemyActivation <= 0 Then $lEnemyActivation = 500
 		Local $lElapsedSinceLast = ($g_hAftercastTimer <> 0) ? TimerDiff($g_hAftercastTimer) : 999999
 		If $lEnemyActivation > $lElapsedSinceLast Then Return 0
@@ -396,7 +379,7 @@ Func OnSpell($aCasterID, $aTargetID, $aSkillID, $aActivation, $aCastStart = 0, $
 
 		Local $lRuptSlot = GetBestRupt($aSkillID, $aCasterID, $aAggroRange)
 		If $lRuptSlot > 0 And Agent_GetDistance($aCasterID) < 1200 Then
-			Local $lEnemyActivation = GetAdjustedActivation($aSkillID, $aCasterID, $aTargetID)
+			Local $lEnemyActivation = GetAdjustedActivation($aSkillID, $aCasterID, $aTargetID, $aActivation)
 			Local $lMyActivation = GetAdjustedActivation($SkillBarCache[$lRuptSlot][$all], -2, $aCasterID)
 			Local $lPing = GetPing()
 			Local $lRemainingAftercast = GetRemainingAftercastMs()
@@ -630,7 +613,6 @@ EndFunc   ;==>OnSpell
 
 ; SkillLog_Respond melee handler.
 Func OnMelee($aCasterID, $aTargetID, $aSkillID, $aActivation, $aCastStart = 0, $aAggroRange = 1320)
-	#forceref $aActivation
 	$RuptTimer = TimerInit()
 	If $aCastStart = 0 Then $aCastStart = $RuptTimer
 	If Map_GetInstanceInfo("Type") <> $GC_I_MAP_TYPE_EXPLORABLE Or Agent_GetAgentInfo(-2, "IsDead") Or Agent_GetAgentInfo(-2, "IsKnocked") Then Return 0
@@ -654,7 +636,7 @@ Func OnMelee($aCasterID, $aTargetID, $aSkillID, $aActivation, $aCastStart = 0, $
 		If Not Agent_GetAgentInfo(-2, "IsCasting") Then
 			Local $lRuptSlot = GetBestRupt($aSkillID, $aCasterID, $aAggroRange)
 			If $lRuptSlot > 0 Then
-				Local $lEnemyActivation = GetAdjustedActivation($aSkillID, $aCasterID, $aTargetID)
+				Local $lEnemyActivation = GetAdjustedActivation($aSkillID, $aCasterID, $aTargetID, $aActivation)
 				Local $lMyActivation = GetAdjustedActivation($SkillBarCache[$lRuptSlot][$all], -2, $aCasterID)
 				Local $lPing = GetPing()
 				Local $lRemainingAftercast = GetRemainingAftercastMs()
@@ -943,41 +925,40 @@ Func SkillComplete($aCasterID, $aTargetID, $aSkillID)
 ;~ 	EndSwitch
 EndFunc
 
+Func HasBlockOrBalancedEffect()
+	Local $l_p_Array = Agent_GetAgentEffectArrayInfo(-2, "EffectArray")
+	Local $l_i_Count = Agent_GetAgentEffectArrayInfo(-2, "EffectArraySize")
+	If $l_p_Array = 0 Or $l_i_Count <= 0 Then Return False
+	For $i = 0 To $l_i_Count - 1
+		Local $l_i_SkillID = Memory_Read($l_p_Array + ($i * 0x18), "long")
+		If IsBlock($l_i_SkillID) Or IsBalanced($l_i_SkillID) Then Return True
+	Next
+	Return False
+EndFunc
+
 Func UseBlock()
-	Local $lEffects = GetEffect()
-	If IsArray($lEffects) Then
-		For $i = 1 To $lEffects[0]
-			If IsBlock(DllStructGetData($lEffects[$i], 'SkillID')) Then Return 1
-			If IsBalanced(DllStructGetData($lEffects[$i], 'SkillID')) Then Return 1
-		Next
-	EndIf
-	Local $lSkillbar = GetSkillbar()
+	If HasBlockOrBalancedEffect() Then Return 1
 	For $i = 1 To 8
-		If IsBlock(DllStructGetData($lSkillbar, 'ID' & $i)) And DllStructGetData($lSkillbar, 'Recharge' & $i) == 0 Then
-			If DllStructGetData(GetSkillByID(DllStructGetData($lSkillbar,'ID'&$i)), 'Adrenaline') <= DllStructGetData($lSkillbar, 'AdrenalineA' & $i) Then
-				Skill_TryUseSkill($i, -2)
-				Return 1
-			EndIf
+		Local $lSkillID = Skill_GetSkillbarInfo($i, "SkillID")
+		If Not IsBlock($lSkillID) Then ContinueLoop
+		If Not Skill_GetSkillbarInfo($i, "IsRecharged") Then ContinueLoop
+		If Skill_GetSkillInfo($lSkillID, "Adrenaline") <= Skill_GetSkillbarInfo($i, "Adrenaline") Then
+			Skill_TryUseSkill($i, -2)
+			Return 1
 		EndIf
 	Next
 	Return 0
 EndFunc
 
 Func UseBalanced()
-	Local $lEffects = GetEffect()
-	If IsArray($lEffects) Then
-		For $i = 1 To $lEffects[0]
-			If IsBlock(DllStructGetData($lEffects[$i], 'SkillID')) Then Return 1
-			If IsBalanced(DllStructGetData($lEffects[$i], 'SkillID')) Then Return 1
-		Next
-	EndIf
-	Local $lSkillbar = GetSkillbar()
+	If HasBlockOrBalancedEffect() Then Return 1
 	For $i = 1 To 8
-		If IsBalanced(DllStructGetData($lSkillbar, 'ID' & $i)) And DllStructGetData($lSkillbar, 'Recharge' & $i) == 0 Then
-			If DllStructGetData(GetSkillByID(DllStructGetData($lSkillbar,'ID'&$i)), 'Adrenaline') <= DllStructGetData($lSkillbar, 'AdrenalineA' & $i) Then
-				Skill_TryUseSkill($i, -2)
-				Return 1
-			EndIf
+		Local $lSkillID = Skill_GetSkillbarInfo($i, "SkillID")
+		If Not IsBalanced($lSkillID) Then ContinueLoop
+		If Not Skill_GetSkillbarInfo($i, "IsRecharged") Then ContinueLoop
+		If Skill_GetSkillInfo($lSkillID, "Adrenaline") <= Skill_GetSkillbarInfo($i, "Adrenaline") Then
+			Skill_TryUseSkill($i, -2)
+			Return 1
 		EndIf
 	Next
 	Return 0
@@ -1183,41 +1164,59 @@ Func OurSkillID()
 	Return $SkillBarCache[$MySkillSlot][$all]
 EndFunc   ;==>OurSkillID
 
-; LogicCast constants.au3 â†’ $aSkill_Name[id]
+; Prefer GwAu3 $GC_AMX2_SKILL_DATA (includes PvP splits). Logic $aSkill_Name stops at 3432.
 Func Skill_NameFromID($a_i_SkillID)
 	Local $i = Number($a_i_SkillID)
-	If $i < 1 Or $i >= UBound($aSkill_Name) Then Return "#" & $i
-	Local $s = $aSkill_Name[$i]
-	If Not IsString($s) Or $s = "" Then Return "#" & $i
-	Return $s
+	If $i >= 0 And $i < $GC_I_SKILL_DATA_ROWS Then
+		Local $sGw = $GC_AMX2_SKILL_DATA[$i][$GC_S_SKILL_NAME]
+		If IsString($sGw) And $sGw <> "" And $sGw <> "No Skill" Then Return $sGw
+	EndIf
+	If $i >= 1 And $i < UBound($aSkill_Name) Then
+		Local $sLogic = $aSkill_Name[$i]
+		If IsString($sLogic) And $sLogic <> "" Then Return $sLogic
+	EndIf
+	Return "#" & $i
 EndFunc   ;==>Skill_NameFromID
 
-; Fixed-width pad for OutSkillBarSummary.
-Func _OutPad($aText, $aWidth, $aRightAlign = False)
-	Local $s = String($aText)
-	If StringLen($s) > $aWidth Then Return StringLeft($s, $aWidth)
-	If $aRightAlign Then Return StringFormat("%" & $aWidth & "s", $s)
-	Return StringFormat("%-" & $aWidth & "s", $s)
-EndFunc
+; Pad on the right so every name occupies the longest name's character count.
+Func _OutPadName($aName, $aWidth)
+	Local $s = String($aName)
+	Local $iNeed = $aWidth - StringLen($s)
+	If $iNeed <= 0 Then Return $s
+	Return $s & StringFormat("%" & $iNeed & "s", "")
+EndFunc   ;==>_OutPadName
 
 ; Log-friendly skillbar dump — energy/adre/type/target after CacheSkillBar (no _ArrayDisplay).
 Func OutSkillBarSummary()
-	Out("Slot  ID    Name                      Ene  Adr  Type  Tgt")
-	Out("----  ----  ------------------------  ---  ---  ----  ---")
+	Local $aName[9]
+	Local $iNameLen = StringLen("Name")
 	For $i = 1 To 8
 		Local $iID = Number($SkillBarCache[$i][$all])
 		If $iID = 0 Then
-			Out(_OutPad($i, 4) & "  " & _OutPad("-", 4) & "  " & _OutPad("(empty)", 24) & "  " & _
-					_OutPad("-", 3, True) & "  " & _OutPad("-", 3, True) & "  " & _OutPad("-", 4, True) & "  " & _OutPad("-", 3, True))
-			ContinueLoop
+			$aName[$i] = "(empty)"
+		Else
+			$aName[$i] = StringReplace(Skill_NameFromID($iID), "_", " ")
 		EndIf
-		Local $sName = Skill_NameFromID($iID)
-		$sName = StringReplace($sName, "_", " ")
-		Out(_OutPad($i, 4) & "  " & _OutPad($iID, 4) & "  " & _OutPad($sName, 24) & "  " & _
-				_OutPad(Number($SkillBarCache[$i][$energyreq]), 3, True) & "  " & _
-				_OutPad(Number($SkillBarCache[$i][$adrereq]), 3, True) & "  " & _
-				_OutPad(Number($SkillBarCache[$i][$type]), 4, True) & "  " & _
-				_OutPad(Number($SkillBarCache[$i][$target]), 3, True))
+		If StringLen($aName[$i]) > $iNameLen Then $iNameLen = StringLen($aName[$i])
+	Next
+
+	Local $sRule = ""
+	For $i = 1 To $iNameLen
+		$sRule &= "-"
+	Next
+	Out("Slot  ID    " & _OutPadName("Name", $iNameLen) & "  Ene  Adr  Type  Tgt")
+	Out("----  ----  " & $sRule & "  ---  ---  ----  ---")
+	For $i = 1 To 8
+		Local $iID = Number($SkillBarCache[$i][$all])
+		Local $sSlot = StringFormat("%-4s", $i)
+		Local $sID = ($iID = 0) ? "----" : StringFormat("%-4s", $iID)
+		Local $sEne = ($iID = 0) ? "-" : String($SkillBarCache[$i][$energyreq])
+		Local $sAdr = ($iID = 0) ? "-" : String($SkillBarCache[$i][$adrereq])
+		Local $sType = ($iID = 0) ? "-" : String($SkillBarCache[$i][$type])
+		Local $sTgt = ($iID = 0) ? "-" : String($SkillBarCache[$i][$target])
+		Out($sSlot & "  " & $sID & "  " & _OutPadName($aName[$i], $iNameLen) & "  " & _
+				StringFormat("%3s", $sEne) & "  " & StringFormat("%3s", $sAdr) & "  " & _
+				StringFormat("%4s", $sType) & "  " & StringFormat("%3s", $sTgt))
 	Next
 EndFunc   ;==>OutSkillBarSummary
 
@@ -1381,11 +1380,11 @@ Func ShouldUse($aSkillSlot, $aAggroRange = 1320, $aSkillType = $all)
 	If $SkillBarCache[$aSkillSlot][$speedBoost] <> "" Then
 		Switch $SkillBarCache[$aSkillSlot][$speedBoost]
 			Case $Dwarven_Stability
-				If GetEffectTimeRemaining(GetEffect($Dwarven_Stability)) > 3000 Then Return False
+				If GetEffectTimeRemaining($Dwarven_Stability) > 3000 Then Return False
 			Case $Dark_Escape
-				If GetEffectTimeRemaining(GetEffect($Dwarven_Stability)) = 0 Then Return False
+				If GetEffectTimeRemaining($Dwarven_Stability) = 0 Then Return False
 			Case $Dash
-				If GetEffectTimeRemaining(GetEffect($Dwarven_Stability)) = 0 Then Return False
+				If GetEffectTimeRemaining($Dwarven_Stability) = 0 Then Return False
 		EndSwitch
 	EndIf
 
@@ -1393,9 +1392,9 @@ Func ShouldUse($aSkillSlot, $aAggroRange = 1320, $aSkillType = $all)
 	If $SkillBarCache[$aSkillSlot][$precast] <> "" Then
 		Switch $SkillBarCache[$aSkillSlot][$precast]
 			Case $Balthazars_Spirit
-				If GetEffectTimeRemaining(GetEffect($Balthazars_Spirit)) <> 0 Then Return False
+				If GetEffectTimeRemaining($Balthazars_Spirit) <> 0 Then Return False
 			Case $Blessed_Aura
-				If GetEffectTimeRemaining(GetEffect($Blessed_Aura)) <> 0 Then Return False
+				If GetEffectTimeRemaining($Blessed_Aura) <> 0 Then Return False
 			Case $Agony, $Agony_PvP, $Anguish, $Anguish_PvP, $Bloodsong, $Bloodsong_PvP, $Destruction, $Destruction_PvP, _
 					$Disenchantment, $Disenchantment_PvP, $Dissonance, $Dissonance_PvP, $Gaze_of_Fury, $Gaze_of_Fury_PvP, _
 					$Pain, $Pain_PvP, $Wanderlust, $Wanderlust_PvP, $Earthbind, $Earthbind_PvP, $Shadowsong, $Shadowsong_PvP, _
@@ -1569,6 +1568,9 @@ Func GetBestTargetBySkillSlot($aSkillSlot, $aAggroRange = 1320)
 	Switch $SkillBarCache[$aSkillSlot][$all]
 		Case $Meteor_Shower, $Meteor
 			$BestTarget = Agent_GetBestTarget($aAggroRange)
+			Return $BestTarget
+		Case $Spiritual_Pain, $Spiritual_Pain_PvP
+			$BestTarget = Agent_GetBestSpiritTarget($aAggroRange)
 			Return $BestTarget
 	EndSwitch
 
@@ -2817,8 +2819,9 @@ Func PrecastBonds($aTargetAlly = 0)
 	For $aHero = UBound(Getparty()) - 1 To 0 Step -1
 		For $aSkillSlot = 1 To 8            ; precast bonds
 			ApplyHR()
-			If GetEffectTimeRemaining(GetEffect(Skill_GetSkillbarInfo($aSkillSlot))) > 0 Then ContinueLoop
-			If IsBondSkill(Skill_GetSkillbarInfo($aSkillSlot, "SkillID", $aHero)) Then
+			Local $lBondID = Skill_GetSkillbarInfo($aSkillSlot, "SkillID", $aHero)
+			If GetEffectTimeRemaining($lBondID) > 0 Then ContinueLoop
+			If IsBondSkill($lBondID) Then
 				DisableHeroSkillSlot($aHero, $aSkillSlot)
 				Skill_UseHeroSkill($aHero, $aSkillSlot, $aTargetAlly)
 			EndIf

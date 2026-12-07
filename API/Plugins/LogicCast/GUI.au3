@@ -281,6 +281,7 @@ Func GUI_Create()
 	EndIf
 
 	$GUI_idConsole = GUICtrlCreateEdit("", $l_i_ConsoleX, $l_i_ConsoleY, $l_i_ConsoleW, $l_i_ConsoleH, BitOR($ES_MULTILINE, $ES_READONLY, $ES_AUTOVSCROLL, $WS_VSCROLL))
+	GUICtrlSetFont($GUI_idConsole, 9, 400, 0, "Consolas")
 	GUICtrlSetBkColor($GUI_idConsole, 0x000000)
 	GUICtrlSetColor($GUI_idConsole, 0xFFFFFF)
 	#EndRegion Gui GridRow 2
@@ -499,6 +500,17 @@ Func GUI_EnsureCoreInitialized()
 	Return True
 EndFunc   ;==>GUI_EnsureCoreInitialized
 
+; Title is "Character - Bot". Pin by hwnd afterwards; a title change drops TOPMOST.
+Func GUI_SetCharTitle()
+	If $GUI = 0 Then Return
+	Local $sChar = ""
+	Local $sLive = Player_GetCharName()
+	If IsString($sLive) And $sLive <> "" And $sLive <> "0" Then $sChar = $sLive
+	If $sChar = "" And IsDeclared("g_s_MainCharName") Then $sChar = $g_s_MainCharName
+	Local $sBot = (IsDeclared("BOTNAME") And $BOTNAME <> "") ? $BOTNAME : "Bot"
+	If $sChar <> "" Then WinSetTitle($GUI, "", $sChar & " - " & $sBot)
+EndFunc   ;==>GUI_SetCharTitle
+
 ; Popup picker — prefer GUI_idCharCombo. Returns char name, or "" if none/cancelled.
 Func CharacterSelector()
 	Opt('GUIOnEventMode', False)
@@ -547,6 +559,7 @@ Func GUI_ButtonCallback()
 		Case $GUI_idButtonStart
 			; Attach before flipping buttons so a failed pick leaves Start usable.
 			If Not GUI_EnsureCoreInitialized() Then Return
+			GUI_SetCharTitle()
 			GUI_HideButton($GUI_idButtonStart, True)
 			GUI_HideButton($GUI_idButtonStop, False)
 			GUI_HideButton($GUI_idButtonResume, True)
@@ -780,6 +793,8 @@ Func Out($Text, $TimeStamp = True, $ShowSeconds = False)
 		_GUICtrlEdit_Scroll($idEdit, $SB_SCROLLCARET)
 	EndIf
 
+	; Farm GUI always writes the file. The light window writes only while "Print to log" is checked.
+	If Not GUI_Light_IsPrintLog() Then Return
 	Local $hLog = FileOpen(@ScriptDir & "\RuptTiming.log", 1)
 	If $hLog <> -1 Then
 		FileWriteLine($hLog, $sBody)

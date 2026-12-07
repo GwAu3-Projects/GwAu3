@@ -240,6 +240,64 @@ Func Agent_GetMostBalledHexedEnemy($a_i_Range = 1320)
 	Return Agent_GetBestTarget($a_i_Range, False, False, True)
 EndFunc   ;==>Agent_GetMostBalledHexedEnemy
 
+; Hostile minion or spirit. Own party summons (Others list) are excluded.
+Func Agent_IsHostileSummon($a_h_Agent)
+	If $a_h_Agent = 0 Then Return False
+	If Agent_GetAgentInfo($a_h_Agent, "IsDead") Then Return False
+	If Agent_GetAgentInfo($a_h_Agent, "HP") <= 0 Then Return False
+	If Number(Agent_GetAgentInfo($a_h_Agent, "LoginNumber")) <> 0 Then Return False
+	If Agent_IsMineControlled($a_h_Agent) Then Return False
+	Switch Number(Agent_GetAgentInfo($a_h_Agent, "Allegiance"))
+		Case 3, $allegiance_spirit, $allegiance_minion
+		Case Else
+			Return False
+	EndSwitch
+	Local $iModel = Agent_GetSpiritModelId($a_h_Agent)
+	Return Agent_GetNpcInfo($iModel, "IsMinion") Or Agent_GetNpcInfo($iModel, "IsSpirit")
+EndFunc   ;==>Agent_IsHostileSummon
+
+; Spiritual Pain: the hostile summon with the most other hostile summons inside area range.
+; Minions win a tie. Returns 0 when no hostile summon is in cast range.
+Func Agent_GetBestSpiritTarget($a_i_Range = 1320)
+	Local $aAgents = Agent_GetAgentArray(0xDB)
+	If Not IsArray($aAgents) Or $aAgents[0] = 0 Then Return 0
+
+	Local $lSummons[1] = [0]
+	For $i = 1 To $aAgents[0]
+		If Not Agent_IsHostileSummon($aAgents[$i]) Then ContinueLoop
+		$lSummons[0] += 1
+		ReDim $lSummons[$lSummons[0] + 1]
+		$lSummons[$lSummons[0]] = $aAgents[$i]
+	Next
+	If $lSummons[0] = 0 Then Return 0
+
+	Local $lBest = 0, $lBestCount = -1, $lBestDist = 999999, $bBestMinion = False
+	For $i = 1 To $lSummons[0]
+		Local $lPtr = $lSummons[$i]
+		If Agent_GetDistance($lPtr) > $a_i_Range Then ContinueLoop
+
+		Local $iNear = 0
+		For $j = 1 To $lSummons[0]
+			If $j = $i Then ContinueLoop
+			If Agent_GetDistance($lPtr, $lSummons[$j]) <= $area_range Then $iNear += 1
+		Next
+
+		Local $bMinion = Agent_GetNpcInfo(Agent_GetSpiritModelId($lPtr), "IsMinion")
+		Local $fDist = Agent_GetDistance($lPtr)
+		Local $bBetter = ($iNear > $lBestCount)
+		If Not $bBetter And $iNear = $lBestCount Then
+			$bBetter = ($bMinion And Not $bBestMinion) Or ($bMinion = $bBestMinion And $fDist < $lBestDist)
+		EndIf
+		If $bBetter Then
+			$lBestCount = $iNear
+			$lBestDist = $fDist
+			$bBestMinion = $bMinion
+			$lBest = $lPtr
+		EndIf
+	Next
+	Return $lBest
+EndFunc   ;==>Agent_GetBestSpiritTarget
+
 Func Agent_GetBestTargetAlly($DistanceToSelf = 1320, $hexedonly = True, $otherally = False)
 	Local $lBestTargetPtr = 0, $lDistance, $lLowestSum = 100000000
 	Local $lAgentPtrArray = Agent_GetAgentArray(0xDB)

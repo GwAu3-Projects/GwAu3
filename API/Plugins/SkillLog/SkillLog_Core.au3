@@ -732,7 +732,13 @@ Func SkillLog_EventCallback($hWnd, $msg, $wparam, $lparam)
 			Local $iCaster = DllStructGetData($g_d_SkillLogStruct, 1)
 			Local $iTarget = DllStructGetData($g_d_SkillLogStruct, 2)
 			Local $iSkill = DllStructGetData($g_d_SkillLogStruct, 3)
-			Local $fAct = DllStructGetData($g_d_SkillLogStruct, 4)
+			; The ring slot is 16 bytes but the detour only writes edi/ecx/ebx (same as
+			; logic-Maze CreateSkillLog). Field 4 was never the cast float. Maze RuptEX
+			; read activation from the skill record at +0x3C. The hooked wrapper is
+			; push ebx / push ecx / push edi / call — it does not receive that float.
+			; The float lives at [ebp+14] in the assert function (the AOB landmark),
+			; which this detour does not enter. Seconds; 0 for attacks with no listed activation.
+			Local $fAct = Number(Skill_GetSkillInfo($iSkill, "Activation"))
 			Local $bMelee = ($lparam = $GC_I_SKILLLOG_LP_MELEE)
 			Local $sSrc = $bMelee ? "MELEE" : "CASTER"
 			Local $sSkill = SkillLog_SkillName($iSkill)

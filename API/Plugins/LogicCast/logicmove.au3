@@ -2534,6 +2534,44 @@ Func PickupTorch()
 	PickupLootEx(5000, True)
 EndFunc   ;==>PickupTorch
 
+; Nearest ground bundle within earshot (quest item, ashes, keg, torch). Already holding one counts as done.
+; Leave the cast alone when a foe is inside spellcasting range.
+Func PickupBundle($aRange = $earshot_range)
+	If HoldingBundle() Then Return True
+	If Agent_GetNumberOfEnemies($spellcasting_range) > 0 Then Return False
+	Local $lAgentPtrArray = Agent_GetAgentArray(0x400)
+	If Not IsArray($lAgentPtrArray) Or $lAgentPtrArray[0] = 0 Then Return False
+
+	Local $lBest = 0, $lBestPtr = 0, $lBestDist = $aRange
+	For $i = 1 To $lAgentPtrArray[0]
+		If Bot_HaltIfStopped() Then Return False
+		Local $lAgentPtr = $lAgentPtrArray[$i]
+		Local $lAgentID = Agent_ID($lAgentPtr)
+		Local $lItemPtr = Item_GetItemPtr(Item_GetItemInfoByAgentID($lAgentID, "ItemID"))
+		If $lItemPtr = 0 Then ContinueLoop
+		If Item_GetItemInfoByPtr($lItemPtr, "ItemType") <> $TYPE_BUNDLE Then ContinueLoop
+		Local $lOwner = Agent_GetAgentInfo($lAgentPtr, "Owner")
+		If $lOwner <> 0 And $lOwner <> Agent_GetMyID() Then ContinueLoop
+		Local $lDist = Agent_GetDistance($lAgentID)
+		If $lDist < $lBestDist Then
+			$lBestDist = $lDist
+			$lBest = $lAgentID
+			$lBestPtr = $lAgentPtr
+		EndIf
+	Next
+	If $lBest = 0 Then Return False
+
+	Agent_MoveToXY(X($lBestPtr), Y($lBestPtr))
+	Local $lDeadlock = TimerInit()
+	Do
+		If Bot_HaltIfStopped() Then Return False
+		If Agent_GetNumberOfEnemies($spellcasting_range) > 0 Then Return False
+		Item_PickUpItem($lBest)
+		Other_PingSleep(250)
+	Until HoldingBundle() Or Agent_GetAgentPtr($lBest) = 0 Or Agent_GetAgentInfo(-2, "IsDead") Or TimerDiff($lDeadlock) > 6000
+	Return HoldingBundle()
+EndFunc   ;==>PickupBundle
+
 ; Light nearest brazier at XY; optional torch pickup / drop afterward.
 ; Matches Logic: success = Lit remaining > 28s (already-lit counts); $unlit only if no Lit effect after try.
 Func LightBrazier($x, $y, $aPickupTorch = False, $aDropTorch = False)
@@ -3603,6 +3641,7 @@ EndFunc   ;==>BestRunTime
 
 Func onStart()
 	$BotRunning = True
+	GUI_SetCharTitle()
 	$PickupTorch = False
 	$droptorch = False
 	$unlit = False
